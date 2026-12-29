@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { CompressionSettings } from "@/components/CompressionSettings";
 import type { ImageFormat } from "@/lib/compressImage";
 
 interface ImageResultProps {
@@ -8,14 +9,22 @@ interface ImageResultProps {
   compressed: Blob;
   width: number;
   height: number;
+  targetKb: number;
+  customTarget: string;
+  customSelected: boolean;
   format: ImageFormat;
-  onRetake: () => void;
-  busy?: boolean;
+  error: string;
+  onTargetChange: (target: number, isCustom: boolean) => void;
+  onCustomTargetChange: (value: string) => void;
+  onCustomSelect: () => void;
+  onFormatChange: (format: ImageFormat) => void;
+  onRetry: () => void;
 }
 
 function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
 }
 
 export function ImageResult({
@@ -23,38 +32,42 @@ export function ImageResult({
   compressed,
   width,
   height,
+  targetKb,
+  customTarget,
+  customSelected,
   format,
-  onRetake,
-  busy = false,
+  error,
+  onTargetChange,
+  onCustomTargetChange,
+  onCustomSelect,
+  onFormatChange,
+  onRetry,
 }: ImageResultProps) {
-  const [urls, setUrls] = useState({ preview: "", download: "" });
+  const [previewUrl, setPreviewUrl] = useState("");
   const [shareMessage, setShareMessage] = useState("");
 
   useEffect(() => {
     const preview = URL.createObjectURL(compressed);
-    const download = URL.createObjectURL(compressed);
-    // Object URLs are tied to this result and revoked together in the cleanup.
+    // Object URLs are tied to this result and revoked when it changes.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setUrls({ preview, download });
+    setPreviewUrl(preview);
 
-    return () => {
-      URL.revokeObjectURL(preview);
-      URL.revokeObjectURL(download);
-    };
+    return () => URL.revokeObjectURL(preview);
   }, [compressed]);
 
   const savedPercent =
     original.size === 0
       ? 0
-      : Math.max(0, Math.round((1 - compressed.size / original.size) * 100));
-  const extension = format === "image/jpeg" ? "jpg" : "webp";
+      : Math.round((1 - compressed.size / original.size) * 100);
+  const outputFormat: ImageFormat = compressed.type === "image/webp" ? "image/webp" : "image/jpeg";
+  const extension = outputFormat === "image/jpeg" ? "jpg" : "webp";
 
   async function shareImage() {
     setShareMessage("");
-    const file = new File([compressed], `snapsrink.${extension}`, { type: format });
+    const file = new File([compressed], `snapsrink.${extension}`, { type: outputFormat });
 
     if (!navigator.share || !navigator.canShare?.({ files: [file] })) {
-      setShareMessage("Sharing isn’t available in this browser. You can download the image instead.");
+      setShareMessage("Sharing isn’t available here. Download the image instead.");
       return;
     }
 
@@ -68,75 +81,90 @@ export function ImageResult({
   }
 
   return (
-    <section className="overflow-hidden rounded-[1.75rem] border border-[#e5e9e3] bg-white">
-      {urls.preview ? (
-        // The blob is already compressed locally; sending it through Image Optimization is unnecessary.
+    <section className="space-y-3">
+      {previewUrl ? (
+        // The image is already compressed locally; sending it through Image Optimization is unnecessary.
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={urls.preview}
+          src={previewUrl}
           alt="Compressed photo preview"
-          className="max-h-[58vh] min-h-64 w-full bg-[#edf0ec] object-contain"
+          className="aspect-[9/10] w-full rounded-2xl bg-[#392942] object-cover"
         />
       ) : (
-        <div className="grid min-h-64 place-items-center text-sm text-[#738079]">Preparing preview…</div>
+        <div className="aspect-[9/10] w-full animate-pulse rounded-2xl bg-[#392942]" />
       )}
-      <div className="p-5 sm:p-6">
-        <div className="flex items-end justify-between gap-3">
-          <div>
-            <p className="text-sm font-bold">Your image is ready</p>
-            <p className="mt-1 text-xs text-[#738079]">{width} × {height} px · {extension.toUpperCase()}</p>
-          </div>
-          <span className="rounded-full bg-[#edf8f1] px-3 py-1.5 text-sm font-bold text-[#1e593a]">
-            {savedPercent}% smaller
-          </span>
-        </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-3">
-          <div className="rounded-2xl bg-[#f7f8f5] p-4">
-            <p className="text-xs text-[#738079]">Original size</p>
-            <p className="mt-1 text-lg font-bold">{formatBytes(original.size)}</p>
-          </div>
-          <div className="rounded-2xl bg-[#f7f8f5] p-4">
-            <p className="text-xs text-[#738079]">Compressed size</p>
-            <p className="mt-1 text-lg font-bold">{formatBytes(compressed.size)}</p>
-          </div>
+      <div className="rounded-2xl bg-[#1a1622] p-3.5">
+        <p className="mb-2 text-xl font-extrabold text-[#ff875f]">
+          {savedPercent >= 0 ? `${savedPercent}% smaller` : `${Math.abs(savedPercent)}% larger`}
+        </p>
+        <div className="flex justify-between text-[10px] text-[#b6acbf]">
+          <span>Original</span>
+          <span className="font-bold text-white">{formatBytes(original.size)}</span>
         </div>
-        {compressed.size > original.size && (
-          <p className="mt-3 text-xs leading-relaxed text-[#738079]">
-            This format made the image larger. You can still download it or switch formats below.
-          </p>
-        )}
+        <div className="my-1 h-1 rounded-full bg-[#322a3c]">
+          <div className="h-full w-full rounded-full bg-[#81778d]" />
+        </div>
+        <div className="mt-2 flex justify-between text-[10px] text-[#b6acbf]">
+          <span>Compressed</span>
+          <span className="font-bold text-white">{formatBytes(compressed.size)}</span>
+        </div>
+        <div className="mt-1 h-1 rounded-full bg-[#322a3c]">
+          <div
+            className="h-full rounded-full bg-[#ff875f]"
+            style={{
+              width: `${Math.min(100, Math.max(5, (compressed.size / Math.max(original.size, 1)) * 100))}%`,
+            }}
+          />
+        </div>
+      </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-3">
-          <a
-            href={urls.download || undefined}
-            download={`snapsrink.${extension}`}
-            aria-disabled={!urls.download || busy}
-            className={`flex min-h-14 items-center justify-center rounded-2xl bg-[#193b2c] px-4 text-sm font-bold text-white transition hover:bg-[#244e3a] ${
-              !urls.download || busy ? "pointer-events-none opacity-50" : ""
-            }`}
-          >
-            Download
-          </a>
+      <CompressionSettings
+        targetKb={targetKb}
+        customTarget={customTarget}
+        customSelected={customSelected}
+        format={format}
+        showFormat
+        onTargetChange={onTargetChange}
+        onCustomTargetChange={onCustomTargetChange}
+        onCustomSelect={onCustomSelect}
+        onFormatChange={onFormatChange}
+      />
+
+      {error && (
+        <div role="alert" className="rounded-xl bg-[#33232d] p-3 text-xs text-[#ffd0bd]">
+          <p>{error}</p>
           <button
             type="button"
-            onClick={shareImage}
-            disabled={busy}
-            className="min-h-14 rounded-2xl border border-[#dfe5df] px-4 text-sm font-bold text-[#24382e] transition hover:bg-[#f7f8f5] disabled:opacity-50"
+            onClick={onRetry}
+            className="mt-2 rounded-full bg-[#ff875f] px-3 py-1.5 font-bold text-[#27151b]"
           >
-            Share
+            Retry compression
           </button>
         </div>
-        {shareMessage && <p role="status" className="mt-3 text-sm text-[#59675f]">{shareMessage}</p>}
+      )}
+
+      <div className="grid grid-cols-[0.7fr_1.3fr] gap-2 pt-1">
         <button
           type="button"
-          onClick={onRetake}
-          disabled={busy}
-          className="mt-3 min-h-12 w-full rounded-2xl px-4 text-sm font-semibold text-[#59675f] transition hover:bg-[#f7f8f5] disabled:opacity-50"
+          onClick={shareImage}
+          className="min-h-10 rounded-full bg-[#1a1622] text-sm font-extrabold text-white transition hover:bg-[#292333]"
         >
-          Retake photo
+          Share
         </button>
+        <a
+          href={previewUrl || undefined}
+          download={`snapsrink.${extension}`}
+          aria-disabled={!previewUrl}
+          className={`flex min-h-10 items-center justify-center rounded-full bg-[#ff875f] text-sm font-extrabold text-[#27151b] transition hover:bg-[#ffa17f] ${
+            !previewUrl ? "pointer-events-none opacity-50" : ""
+          }`}
+        >
+          Download
+        </a>
       </div>
+      {shareMessage && <p role="status" className="text-center text-xs text-[#b6acbf]">{shareMessage}</p>}
+      <p className="sr-only">Image dimensions: {width} by {height} pixels</p>
     </section>
   );
 }
