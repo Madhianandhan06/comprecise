@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { AdvancedCameraControls } from "@/components/AdvancedCameraControls";
+import { getCameraAspectRatio, type CameraAspectRatio } from "@/lib/cameraPresets";
 
 interface CameraViewProps {
   stream: MediaStream | null;
   facingMode: "environment" | "user";
+  aspectRatio: CameraAspectRatio;
   cameraLoading: boolean;
   cameraError: string;
   children: ReactNode;
@@ -13,11 +16,14 @@ interface CameraViewProps {
   onChooseFile: (file: File) => void;
   onCancel: () => void;
   onSwitchCamera: () => void;
+  onAspectRatioChange: (ratio: CameraAspectRatio) => void;
+  onPassportPreset: () => void;
 }
 
 export function CameraView({
   stream,
   facingMode,
+  aspectRatio,
   cameraLoading,
   cameraError,
   children,
@@ -26,9 +32,13 @@ export function CameraView({
   onChooseFile,
   onCancel,
   onSwitchCamera,
+  onAspectRatioChange,
+  onPassportPreset,
 }: CameraViewProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isCapturing, setIsCapturing] = useState(false);
+  const [videoAspectRatio, setVideoAspectRatio] = useState(4 / 5);
+  const aspectRatioPreset = getCameraAspectRatio(aspectRatio);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -42,22 +52,48 @@ export function CameraView({
     };
   }, [stream]);
 
-  function capture() {
+  function capture(): boolean {
     const video = videoRef.current;
-    if (isCapturing || !video || video.videoWidth === 0 || video.videoHeight === 0) return;
+    if (isCapturing || !video || video.videoWidth === 0 || video.videoHeight === 0) return false;
+
+    let sourceX = 0;
+    let sourceY = 0;
+    let sourceWidth = video.videoWidth;
+    let sourceHeight = video.videoHeight;
+
+    if (aspectRatioPreset.ratio) {
+      const sourceRatio = sourceWidth / sourceHeight;
+      if (sourceRatio > aspectRatioPreset.ratio) {
+        sourceWidth = sourceHeight * aspectRatioPreset.ratio;
+        sourceX = (video.videoWidth - sourceWidth) / 2;
+      } else {
+        sourceHeight = sourceWidth / aspectRatioPreset.ratio;
+        sourceY = (video.videoHeight - sourceHeight) / 2;
+      }
+    }
 
     const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
+    canvas.width = aspectRatioPreset.outputWidth ?? Math.round(sourceWidth);
+    canvas.height = aspectRatioPreset.outputHeight ?? Math.round(sourceHeight);
     const context = canvas.getContext("2d");
-    if (!context) return;
+    if (!context) return false;
 
     setIsCapturing(true);
     if (facingMode === "user") {
       context.translate(canvas.width, 0);
       context.scale(-1, 1);
     }
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    context.drawImage(
+      video,
+      sourceX,
+      sourceY,
+      sourceWidth,
+      sourceHeight,
+      0,
+      0,
+      canvas.width,
+      canvas.height,
+    );
     canvas.toBlob(
       (image) => {
         if (image) onCapture(image);
@@ -66,6 +102,7 @@ export function CameraView({
       "image/jpeg",
       0.98,
     );
+    return true;
   }
 
   function chooseFile(event: ChangeEvent<HTMLInputElement>) {
@@ -75,14 +112,21 @@ export function CameraView({
   }
 
   return (
-    <section>
-      <div className="relative aspect-[4/5] max-h-[58dvh] w-full overflow-hidden rounded-2xl bg-[#171321]">
+    <section className="pb-24">
+      <div
+        className="relative max-h-[62dvh] w-full overflow-hidden rounded-2xl bg-[#171321]"
+        style={{ aspectRatio: aspectRatioPreset.ratio ?? videoAspectRatio }}
+      >
         {stream ? (
           <video
             ref={videoRef}
             autoPlay
             muted
             playsInline
+            onLoadedMetadata={(event) => {
+              const { videoWidth, videoHeight } = event.currentTarget;
+              if (videoWidth > 0 && videoHeight > 0) setVideoAspectRatio(videoWidth / videoHeight);
+            }}
             className={`absolute inset-0 h-full w-full object-cover ${facingMode === "user" ? "-scale-x-100" : ""}`}
             aria-label="Live camera preview"
           />
@@ -121,7 +165,6 @@ export function CameraView({
             ×
           </button>
         )}
-        <div className="absolute inset-x-3 bottom-3">{children}</div>
       </div>
 
       {cameraError && (
@@ -130,45 +173,59 @@ export function CameraView({
         </p>
       )}
 
-      <div className="mt-4 flex items-center justify-between px-2">
-        <label className="grid h-12 w-12 cursor-pointer place-items-center rounded-full bg-[#1a1622] text-white transition hover:bg-[#292333]" aria-label="Choose from gallery">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5">
-            <rect x="3.5" y="3.5" width="17" height="17" rx="3" stroke="currentColor" strokeWidth="1.8" />
-            <circle cx="9" cy="9" r="1.5" fill="currentColor" />
-            <path d="m5 18 5-5 3 3 2-2 4 4" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-          </svg>
-          <input type="file" accept="image/*" onChange={chooseFile} className="sr-only" />
-        </label>
+      <div className="mt-3">{children}</div>
 
-        <button
-          type="button"
-          onClick={stream ? capture : onOpenCamera}
-          disabled={cameraLoading || isCapturing}
-          aria-label={
-            stream
-              ? isCapturing
-                ? "Processing photo"
-                : "Take photo"
-              : cameraLoading
-                ? "Opening camera"
-                : "Open camera"
-          }
-          className="grid h-[70px] w-[70px] place-items-center rounded-full border-4 border-white bg-[#ff875f] p-1 shadow-lg transition active:scale-95 disabled:cursor-wait disabled:opacity-60"
-        >
-          <span className="grid h-full w-full place-items-center rounded-full bg-[#ff875f] text-2xl font-bold text-[#27151b]">
-            {cameraLoading || isCapturing ? "…" : stream ? "" : "↗"}
-          </span>
-        </button>
+      {stream && (
+        <AdvancedCameraControls
+          key={stream.id}
+          stream={stream}
+          aspectRatio={aspectRatio}
+          onAspectRatioChange={onAspectRatioChange}
+          onPassportPreset={onPassportPreset}
+        />
+      )}
 
-        <button
-          type="button"
-          onClick={onSwitchCamera}
-          disabled={!stream || cameraLoading}
-          className="grid h-12 w-12 place-items-center rounded-full bg-[#1a1622] text-xl text-white transition hover:bg-[#292333] disabled:cursor-not-allowed disabled:opacity-50"
-          aria-label={`Flip to ${facingMode === "environment" ? "front" : "rear"} camera`}
-        >
-          ↻
-        </button>
+      <div className="fixed inset-x-0 bottom-0 z-30 bg-[#0e0b14]/95 pt-2 pb-3 backdrop-blur">
+        <div className="mx-auto flex min-h-[78px] w-full max-w-[390px] items-center justify-between px-6">
+          <label className="grid h-12 w-12 cursor-pointer place-items-center rounded-full bg-[#1a1622] text-white transition hover:bg-[#292333]" aria-label="Choose from gallery">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5">
+              <rect x="3.5" y="3.5" width="17" height="17" rx="3" stroke="currentColor" strokeWidth="1.8" />
+              <circle cx="9" cy="9" r="1.5" fill="currentColor" />
+              <path d="m5 18 5-5 3 3 2-2 4 4" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+            </svg>
+            <input type="file" accept="image/*" onChange={chooseFile} className="sr-only" />
+          </label>
+
+          <button
+            type="button"
+            onClick={stream ? capture : onOpenCamera}
+            disabled={cameraLoading || isCapturing}
+            aria-label={
+              stream
+                ? isCapturing
+                  ? "Processing photo"
+                  : "Take photo"
+                : cameraLoading
+                  ? "Opening camera"
+                  : "Open camera"
+            }
+            className="grid h-[70px] w-[70px] place-items-center rounded-full border-4 border-white bg-[#ff875f] p-1 shadow-lg transition active:scale-95 disabled:cursor-wait disabled:opacity-60"
+          >
+            <span className="grid h-full w-full place-items-center rounded-full bg-[#ff875f] text-2xl font-bold text-[#27151b]">
+              {cameraLoading || isCapturing ? "…" : stream ? "" : "↗"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onSwitchCamera}
+            disabled={!stream || cameraLoading}
+            className="grid h-12 w-12 place-items-center rounded-full bg-[#1a1622] text-xl text-white transition hover:bg-[#292333] disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label={`Flip to ${facingMode === "environment" ? "front" : "rear"} camera`}
+          >
+            ↻
+          </button>
+        </div>
       </div>
     </section>
   );

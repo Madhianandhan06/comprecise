@@ -7,6 +7,11 @@ import { CompressionSettings } from "@/components/CompressionSettings";
 import { ImageResult } from "@/components/ImageResult";
 import { ProcessingView } from "@/components/ProcessingView";
 import { compressImage, type CompressionResult, type ImageFormat } from "@/lib/compressImage";
+import {
+  PASSPORT_ASPECT_RATIO,
+  PASSPORT_TARGET_KB,
+  type CameraAspectRatio,
+} from "@/lib/cameraPresets";
 
 type CameraFacingMode = "environment" | "user";
 
@@ -15,6 +20,7 @@ export function ImageCompressor() {
   const streamRef = useRef<MediaStream | null>(null);
   const cameraRequestRef = useRef(0);
   const [facingMode, setFacingMode] = useState<CameraFacingMode>("environment");
+  const [aspectRatio, setAspectRatio] = useState<CameraAspectRatio>("4:5");
   const [cameraLoading, setCameraLoading] = useState(false);
   const [cameraError, setCameraError] = useState("");
   const [original, setOriginal] = useState<Blob | null>(null);
@@ -140,6 +146,12 @@ export function ImageCompressor() {
     }
   }
 
+  function applyPassportPreset() {
+    setAspectRatio(PASSPORT_ASPECT_RATIO);
+    changeTarget(PASSPORT_TARGET_KB, false);
+    changeFormat("image/jpeg");
+  }
+
   function retryCompression() {
     setProcessingError("");
     setCompressionAttempt((attempt) => attempt + 1);
@@ -207,6 +219,7 @@ export function ImageCompressor() {
           <CameraView
             stream={stream}
             facingMode={facingMode}
+            aspectRatio={aspectRatio}
             cameraLoading={cameraLoading}
             cameraError={cameraError}
             onCapture={acceptImage}
@@ -219,6 +232,8 @@ export function ImageCompressor() {
             onSwitchCamera={() => {
               void startCamera(facingMode === "environment" ? "user" : "environment");
             }}
+            onAspectRatioChange={setAspectRatio}
+            onPassportPreset={applyPassportPreset}
           >
             <CompressionSettings
               targetKb={targetKb}
